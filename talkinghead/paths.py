@@ -14,12 +14,14 @@ or overwrite files elsewhere on the computer:
 from __future__ import annotations
 
 import os
+import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 INPUT = os.path.join(ROOT, "input")
 EXAMPLES = os.path.join(ROOT, "examples")
 OUTPUT = os.path.join(ROOT, "output")
 MODELS = os.path.join(ROOT, "models")
+WORK = os.path.join(OUTPUT, ".work")
 
 
 def _bare_name(name: str) -> str:
@@ -62,3 +64,13 @@ def file_in(folder: str, name: str) -> str:
     """A file to write inside ``folder`` (which must be one of the folders above)."""
     os.makedirs(folder, exist_ok=True)
     return _inside(folder, name)
+
+
+def work_file(suffix: str = "") -> str:
+    """A new scratch file name in output/.work/, chosen by us, never from the command line.
+
+    Files handed to ffmpeg are copied here first, so the ffmpeg command line only
+    ever holds names this module made up.
+    """
+    os.makedirs(WORK, exist_ok=True)
+    return os.path.join(os.path.realpath(WORK), f"{uuid.uuid4().hex}{suffix}")

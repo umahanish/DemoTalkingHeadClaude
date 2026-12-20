@@ -12,6 +12,8 @@ import subprocess
 
 import numpy as np
 
+from . import paths
+
 SAMPLE_RATE = 16000
 
 
@@ -26,10 +28,14 @@ def ffmpeg_exe() -> str:
 
 def decode(path: str, sr: int = SAMPLE_RATE) -> np.ndarray:
     """Decode any audio file to mono float32 samples at ``sr`` Hz."""
-    # absolute paths never start with "-", so ffmpeg can't read a file name as an option
-    cmd = [ffmpeg_exe(), "-v", "error", "-i", os.path.abspath(path), "-ac", "1", "-ar", str(sr),
-           "-f", "f32le", "-"]
-    raw = subprocess.run(cmd, check=True, capture_output=True).stdout
+    # ffmpeg reads a scratch copy with a name we chose, never a name from the command line
+    src = paths.work_file()
+    shutil.copyfile(path, src)
+    try:
+        cmd = [ffmpeg_exe(), "-v", "error", "-i", src, "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"]
+        raw = subprocess.run(cmd, check=True, capture_output=True).stdout
+    finally:
+        os.remove(src)
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 

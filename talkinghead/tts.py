@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 
@@ -35,22 +36,27 @@ def speak_to_file(text: str, out: str, voice: str | None = None, rate: int = 165
     if voice:
         eng.setProperty("voice", voice)
     eng.setProperty("rate", rate)
-    out = os.path.abspath(out)  # never read as an ffmpeg option
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    # macOS voices write AIFF whatever the file name says; Windows and Linux write WAV
-    raw = os.path.splitext(out)[0] + (".raw.aiff" if sys.platform == "darwin" else ".raw.wav")
+    # the engine and ffmpeg only see scratch names we chose; the result is moved to ``out``
+    # (macOS voices write AIFF whatever the file name says; Windows and Linux write WAV)
+    raw = paths.work_file(".aiff" if sys.platform == "darwin" else ".wav")
+    wav = paths.work_file(".wav")
     eng.save_to_file(text, raw)
     eng.runAndWait()
-    # normalise whatever the engine wrote to a plain 16-bit mono wav / mp3
-    subprocess.run([ffmpeg_exe(), "-y", "-v", "error", "-i", raw, "-ac", "1", "-ar", "22050", out], check=True)
-    os.remove(raw)
+    try:
+        # normalise whatever the engine wrote to plain mono audio
+        subprocess.run([ffmpeg_exe(), "-y", "-v", "error", "-i", raw, "-ac", "1", "-ar", "22050", wav], check=True)
+        shutil.move(wav, out)
+    finally:
+        for f in (raw, wav):
+            if os.path.exists(f):
+                os.remove(f)
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--text-file", help="plain text script in input/")
     ap.add_argument("--text", help="or the script itself")
-    ap.add_argument("--out", default="voice.wav", help="file name to write in input/")
+    ap.add_argument("--out", default="voice.wav", help="file name to write in input/ (always .wav)")
     ap.add_argument("--voice", help="voice id from --list-voices")
     ap.add_argument("--rate", type=int, default=165, help="words per minute")
     ap.add_argument("--list-voices", action="store_true")
@@ -64,7 +70,7 @@ def main(argv=None) -> None:
             text = f.read()
     if not text:
         ap.error("give --text or --text-file")
-    out = paths.file_in(paths.INPUT, a.out)
+    out = paths.file_in(paths.INPUT, os.path.splitext(os.path.basename(a.out))[0] + ".wav")
     speak_to_file(text, out, a.voice, a.rate)
     print(f"wrote {out}")
 

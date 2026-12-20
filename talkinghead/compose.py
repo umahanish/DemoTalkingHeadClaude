@@ -11,9 +11,7 @@ video is frozen on its last frame).
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import shutil
 import subprocess
 import tempfile
 
@@ -27,14 +25,21 @@ IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 
 def probe(path: str) -> dict:
-    ffprobe = shutil.which("ffprobe") or os.path.join(
-        os.path.dirname(ffmpeg_exe()), "ffprobe" + (".exe" if os.name == "nt" else ""))
-    out = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                          "stream=width,height:format=duration", "-of", "json", os.path.abspath(path)],
-                         check=True, capture_output=True, text=True).stdout
-    j = json.loads(out)
-    return {"w": j["streams"][0]["width"], "h": j["streams"][0]["height"],
-            "duration": float(j["format"].get("duration", 0) or 0)}
+    """Width, height and duration (seconds; 0 for an image) of a video or image file."""
+    if os.path.splitext(path)[1].lower() in IMAGE_EXT:
+        img = cv2.imread(path)
+        if img is None:
+            raise SystemExit(f"could not read the image {os.path.basename(path)}")
+        return {"w": img.shape[1], "h": img.shape[0], "duration": 0.0}
+    cap = cv2.VideoCapture(path)
+    try:
+        if not cap.isOpened():
+            raise SystemExit(f"could not read the video {os.path.basename(path)}")
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        return {"w": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "h": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+                "duration": cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps}
+    finally:
+        cap.release()
 
 
 def circle_assets(d: int, ring: int, colour: tuple[int, int, int], folder: str) -> tuple[str, str]:
