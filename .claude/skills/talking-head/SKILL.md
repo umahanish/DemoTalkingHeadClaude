@@ -18,6 +18,9 @@ eyelids, eyes, small head rotations) driven by the voice's loudness. CPU only.
    (corner, diameter, ring colour).
 4. Optional: glance side (towards the slides), strength of mouth / nods / smile.
 
+The tool only reads from `input/` (and `examples/`) and only writes to `output/`; give bare file names.
+Copy the user's files into `input/` first.
+
 Only animate someone who has agreed to it. Keep their photo and voice in `input/` (git-ignored) and never
 commit them, or videos of them, to the repository.
 
@@ -28,13 +31,11 @@ commit them, or videos of them, to the repository.
 bash scripts/setup.sh                       # venv, packages, face model, self-test -> PASS
 
 # activate: source .venv/bin/activate   (Windows: .\.venv\Scripts\Activate.ps1)
-python -m talkinghead.make --photo input/PHOTO --audio input/VOICE --out output --preview
+python -m talkinghead.make --photo PHOTO --audio VOICE --preview        # [--out RUN] for output/RUN/
 #   check output/keypoints.png (dots on eyes, brows, lips, chin) and output/preview.jpg
-python -m talkinghead.make --photo input/PHOTO --audio input/VOICE --out output \
-       --keypoints output/keypoints.json [--size 720]
-# optional overlay
-python -m talkinghead.compose --head output/talking_head.mp4 --background BG --out output/final.mp4 \
-       --corner br --diameter 260
+python -m talkinghead.make --photo PHOTO --audio VOICE --keypoints keypoints.json [--size 720]
+# optional overlay: BG in input/, result written next to the head
+python -m talkinghead.compose --background BG --out final.mp4 --corner br --diameter 260
 ```
 
 `scripts/make_talking_head.sh` / `.ps1` run the preview and the full render in one go.

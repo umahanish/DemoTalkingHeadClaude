@@ -3,19 +3,19 @@
 Nothing here is a real person or a real voice. They exist so the whole pipeline
 can be tested (and demonstrated in a public repo) without anyone's photo.
 
-    python -m talkinghead.synthetic --out examples/
+    python -m talkinghead.synthetic            # writes to output/
+    python -m talkinghead.synthetic --out examples
       -> synthetic_face.png, synthetic_face.keypoints.json, babble.wav
 """
 from __future__ import annotations
 
 import argparse
-import os
 import wave
 
 import cv2
 import numpy as np
 
-from . import landmarks
+from . import landmarks, paths
 
 
 # --------------------------------------------------------------------- face
@@ -185,15 +185,15 @@ def write_wav(path: str, x: np.ndarray, sr: int = 22050) -> None:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default="examples")
+    ap.add_argument("--out", choices=["output", "examples"], default="output")
     ap.add_argument("--seconds", type=float, default=8.0)
     a = ap.parse_args(argv)
-    os.makedirs(a.out, exist_ok=True)
+    folder = paths.EXAMPLES if a.out == "examples" else paths.output_dir()
     rgb, kp = face()
-    cv2.imwrite(os.path.join(a.out, "synthetic_face.png"), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-    landmarks.save(kp, os.path.join(a.out, "synthetic_face.keypoints.json"))
-    write_wav(os.path.join(a.out, "babble.wav"), babble(a.seconds))
-    print(f"wrote synthetic_face.png, synthetic_face.keypoints.json and babble.wav to {a.out}")
+    cv2.imwrite(paths.file_in(folder, "synthetic_face.png"), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+    landmarks.save(kp, paths.file_in(folder, "synthetic_face.keypoints.json"))
+    write_wav(paths.file_in(folder, "babble.wav"), babble(a.seconds))
+    print(f"wrote synthetic_face.png, synthetic_face.keypoints.json and babble.wav to {folder}")
 
 
 if __name__ == "__main__":

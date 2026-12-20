@@ -112,126 +112,153 @@ def phrases(env: np.ndarray, fps: float, quiet: float = 0.06, min_pause: float =
     return [(s, e) for s, e in segs if e - s >= 0.15 * fps]
 
 
-def build(env_voice: np.ndarray, fps: float, lead: float = 0.5, tail: float = 0.7,
-          style: Style | None = None) -> dict[str, np.ndarray]:
-    """All curves for a video of ``lead + voice + tail`` seconds."""
-    st = style or Style()
-    rng = np.random.default_rng(st.seed)
-    n_lead, n_tail = int(round(lead * fps)), int(round(tail * fps))
-    env = np.concatenate([np.zeros(n_lead), env_voice, np.zeros(n_tail)])
-    n = len(env)
-    t = np.arange(n) / fps
-    syl = syllables(env)
-    phr = phrases(env, fps)
+class _Ctx:
+    """What every curve builder needs: frame rate, padded loudness, syllables, phrases."""
 
-    # ---- mouth shapes per syllable, held until the midpoint to the next one
+    def __init__(self, env: np.ndarray, fps: float, st: Style):
+        self.env, self.fps, self.st = env, fps, st
+        self.n = len(env)
+        self.t = np.arange(self.n) / fps
+        self.rng = np.random.default_rng(st.seed)
+        self.syl = syllables(env)
+        self.phr = phrases(env, fps)
+        k = int(1.2 * fps)
+        local = np.convolve(env, np.ones(k) / k, mode="same")
+        self.stressed = [p for p in self.syl if env[p] > 0.6 and env[p] > 1.2 * local[p]]
+
+
+def _mouth(c: _Ctx) -> dict[str, np.ndarray]:
+    """Mouth shape per syllable, held until the midpoint to the next one."""
+    n, env, rng = c.n, c.env, c.rng
     names = list(MOUTH_SHAPES)
     probs = np.array([MOUTH_SHAPES[k][4] for k in names])
-    jaw_scale, spread_t, round_t, upper_t = (np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n))
-    jaw_scale[:] = 0.8
-    bounds = [0] + [(a + b) // 2 for a, b in zip(syl, syl[1:])] + [n]
-    for k, p in enumerate(syl):
+    jaw_scale = np.full(n, 0.8)
+    spread_t, round_t, upper_t = np.zeros(n), np.zeros(n), np.zeros(n)
+    bounds = [0] + [(a + b) // 2 for a, b in zip(c.syl, c.syl[1:])] + [n]
+    for k in range(len(c.syl)):
         shape = MOUTH_SHAPES[names[rng.choice(len(names), p=probs / probs.sum())]]
         sl = slice(bounds[k], bounds[k + 1])
         jaw_scale[sl], spread_t[sl], round_t[sl], upper_t[sl] = shape[:4]
     jaw_t = np.clip(env, 0, 1.2) ** 0.75 * jaw_scale
     # short lip closures (m, b, p) in some troughs between syllables
-    for a, b in zip(syl, syl[1:]):
+    for a, b in zip(c.syl, c.syl[1:]):
         trough = a + int(np.argmin(env[a:b]))
         if env[trough] < 0.15 and rng.random() < 0.4:
             jaw_t[trough] = 0.0
-    speaking = (spring((env > 0.06).astype(float), fps, 8, 1.0) > 0.3).astype(float)
-    spread_t *= speaking
-    round_t *= speaking
-    upper_t *= speaking
+    speaking = (spring((env > 0.06).astype(float), c.fps, 8, 1.0) > 0.3).astype(float)
+    jaw = np.clip(spring(jaw_t, c.fps, 26, 0.75), 0, 1.25) * c.st.jaw
+    return {
+        "jaw": jaw,
+        "spread": spring(spread_t * speaking, c.fps, 20, 0.9) * c.st.lips,
+        "round": np.clip(spring(round_t * speaking, c.fps, 20, 0.9), 0, 1) * c.st.lips,
+        "upper": np.clip(spring(upper_t * speaking * jaw, c.fps, 20, 0.9), 0, 1),
+    }
 
-    curves: dict[str, np.ndarray] = {}
-    curves["jaw"] = np.clip(spring(jaw_t, fps, 26, 0.75), 0, 1.25) * st.jaw
-    curves["spread"] = spring(spread_t, fps, 20, 0.9) * st.lips
-    curves["round"] = np.clip(spring(round_t, fps, 20, 0.9), 0, 1) * st.lips
-    curves["upper"] = np.clip(spring(upper_t * curves["jaw"], fps, 20, 0.9), 0, 1)
 
-    # ---- smile: warm at the start and end, eased while talking
-    smile_t = np.full(n, 0.12)
-    smile_t[t < 2.0] = 0.55
-    smile_t[t > t[-1] - 2.0] = 0.55
-    curves["smile"] = np.clip(spring(smile_t, fps, 3, 1.0) * (1 - 0.45 * curves["jaw"]), 0, 1) * st.smile
+def _smile(c: _Ctx, jaw: np.ndarray) -> np.ndarray:
+    """Warm at the start and the end, eased while talking."""
+    target = np.full(c.n, 0.12)
+    target[c.t < 2.0] = 0.55
+    target[c.t > c.t[-1] - 2.0] = 0.55
+    return np.clip(spring(target, c.fps, 3, 1.0) * (1 - 0.45 * jaw), 0, 1) * c.st.smile
 
-    # ---- brows: lift at phrase starts and on some stressed syllables
-    brow = np.zeros(n)
-    local = np.convolve(env, np.ones(int(1.2 * fps)) / int(1.2 * fps), mode="same")
-    stressed = [p for p in syl if env[p] > 0.6 and env[p] > 1.2 * local[p]]
-    for s, _ in phr:
-        brow = np.maximum(brow, 0.7 * bump(n, fps, s / fps - 0.1, 0.15, 0.25, 0.6))
-    for p in stressed:
-        if rng.random() < 0.3:
-            brow = np.maximum(brow, 0.45 * bump(n, fps, p / fps - 0.1, 0.12, 0.1, 0.35))
-    curves["brow"] = np.clip(spring(brow, fps, 12, 0.9), 0, 1) * st.expressiveness
 
-    # ---- blinks: random every 2.5-5.5 s, plus some phrase ends
+def _brows(c: _Ctx) -> np.ndarray:
+    """Lift at phrase starts and on some stressed syllables."""
+    brow = np.zeros(c.n)
+    for s, _ in c.phr:
+        brow = np.maximum(brow, 0.7 * bump(c.n, c.fps, s / c.fps - 0.1, 0.15, 0.25, 0.6))
+    for p in c.stressed:
+        if c.rng.random() < 0.3:
+            brow = np.maximum(brow, 0.45 * bump(c.n, c.fps, p / c.fps - 0.1, 0.12, 0.1, 0.35))
+    return np.clip(spring(brow, c.fps, 12, 0.9), 0, 1) * c.st.expressiveness
+
+
+def _blinks(c: _Ctx) -> np.ndarray:
+    """Random every 2.5-5.5 s, plus some phrase ends; never two within 0.8 s."""
     times = []
-    tb = rng.uniform(1.0, 2.5)
-    while tb < t[-1] - 0.3:
+    tb = c.rng.uniform(1.0, 2.5)
+    while tb < c.t[-1] - 0.3:
         times.append(tb)
-        tb += rng.uniform(2.5, 5.5)
-    for _, e in phr:
-        if rng.random() < 0.35:
-            times.append(e / fps + 0.05)
-    times = sorted(times)
-    blink = np.zeros(n)
+        tb += c.rng.uniform(2.5, 5.5)
+    times += [e / c.fps + 0.05 for _, e in c.phr if c.rng.random() < 0.35]
+    blink = np.zeros(c.n)
     last = -9.0
-    for tb in times:
-        if tb - last < 0.8:
-            continue
-        last = tb
-        blink = np.maximum(blink, bump(n, fps, tb, 0.08, 0.03, 0.15))
-    curves["blink"] = np.clip(blink, 0, 0.97)
+    for tb in sorted(times):
+        if tb - last >= 0.8:
+            last = tb
+            blink = np.maximum(blink, bump(c.n, c.fps, tb, 0.08, 0.03, 0.15))
+    return np.clip(blink, 0, 0.97)
 
-    # ---- gaze: small saccades + an occasional glance aside in long phrases
-    gx, gy = np.zeros(n), np.zeros(n)
+
+def _gaze(c: _Ctx) -> tuple[np.ndarray, np.ndarray]:
+    """Small saccades, plus an occasional glance aside in long phrases."""
+    gx, gy = np.zeros(c.n), np.zeros(c.n)
     ts = 0.0
-    while ts < t[-1]:
-        dur = rng.uniform(0.7, 2.2)
-        sl = (t >= ts) & (t < ts + dur)
-        gx[sl], gy[sl] = rng.normal(0, 0.22), rng.normal(0, 0.15)
+    while ts < c.t[-1]:
+        dur = c.rng.uniform(0.7, 2.2)
+        sl = (c.t >= ts) & (c.t < ts + dur)
+        gx[sl], gy[sl] = c.rng.normal(0, 0.22), c.rng.normal(0, 0.15)
         ts += dur
-    if st.glance in ("left", "right"):
-        side = -1.0 if st.glance == "left" else 1.0
-        for s, e in phr:
-            if (e - s) / fps > 3.0 and rng.random() < 0.5:
-                g0 = rng.uniform(s / fps + 0.5, e / fps - 1.6)
-                sl = (t >= g0) & (t < g0 + rng.uniform(0.8, 1.4))
+    if c.st.glance in ("left", "right"):
+        side = -1.0 if c.st.glance == "left" else 1.0
+        long_phrases = [(s, e) for s, e in c.phr if (e - s) / c.fps > 3.0]
+        for s, e in long_phrases:
+            if c.rng.random() < 0.5:
+                g0 = c.rng.uniform(s / c.fps + 0.5, e / c.fps - 1.6)
+                sl = (c.t >= g0) & (c.t < g0 + c.rng.uniform(0.8, 1.4))
                 gx[sl], gy[sl] = 0.9 * side, 0.1
-    curves["gaze_x"] = np.clip(spring(gx, fps, 40, 1.0), -1, 1)
-    curves["gaze_y"] = np.clip(spring(gy, fps, 40, 1.0), -1, 1)
+    return (np.clip(spring(gx, c.fps, 40, 1.0), -1, 1),
+            np.clip(spring(gy, c.fps, 40, 1.0), -1, 1))
 
-    # ---- nods: stressed syllables, settle at phrase ends, small lift at starts
-    pitch = np.zeros(n)
-    for p in stressed:
-        if rng.random() < 0.5:
-            pitch += rng.uniform(1.2, 2.6) * bump(n, fps, p / fps - 0.12, 0.16, 0.04, 0.3)
-    for s, e in phr:
-        pitch -= 1.0 * bump(n, fps, s / fps - 0.2, 0.25, 0.1, 0.4)
-        pitch += rng.uniform(2.0, 3.0) * bump(n, fps, e / fps - 0.15, 0.25, 0.05, 0.55)
-    pitch = spring(pitch, fps, 12, 0.9)
-    pitch = 4.0 * np.tanh(pitch / 4.0) * st.nod
 
-    # ---- yaw / roll: a new head position per phrase, plus slow drift
-    yaw_t, roll_t = np.zeros(n), np.zeros(n)
+def _nods(c: _Ctx) -> np.ndarray:
+    """Stressed syllables, a settle at phrase ends, a small lift at phrase starts."""
+    pitch = np.zeros(c.n)
+    for p in c.stressed:
+        if c.rng.random() < 0.5:
+            pitch += c.rng.uniform(1.2, 2.6) * bump(c.n, c.fps, p / c.fps - 0.12, 0.16, 0.04, 0.3)
+    for s, e in c.phr:
+        pitch -= 1.0 * bump(c.n, c.fps, s / c.fps - 0.2, 0.25, 0.1, 0.4)
+        pitch += c.rng.uniform(2.0, 3.0) * bump(c.n, c.fps, e / c.fps - 0.15, 0.25, 0.05, 0.55)
+    pitch = spring(pitch, c.fps, 12, 0.9)
+    return 4.0 * np.tanh(pitch / 4.0) * c.st.nod
+
+
+def _drift(c: _Ctx, sigma: float, theta: float = 1.2) -> np.ndarray:
+    """Slow random wander (Ornstein-Uhlenbeck)."""
+    x, out, dt = 0.0, np.empty(c.n), 1 / c.fps
+    for i in range(c.n):
+        x += -theta * x * dt + sigma * np.sqrt(dt) * c.rng.normal()
+        out[i] = x
+    return out
+
+
+def _turns(c: _Ctx) -> tuple[np.ndarray, np.ndarray]:
+    """A new head position per phrase (turning the other way from last time)."""
+    yaw_t, roll_t = np.zeros(c.n), np.zeros(c.n)
     prev = 0.0
-    for s, e in phr:
-        y = -np.sign(prev or 1) * rng.uniform(0.6, 2.5)
-        yaw_t[s:], roll_t[s:] = y, rng.uniform(-1.4, 1.4)
+    for s, _ in c.phr:
+        y = -np.sign(prev or 1) * c.rng.uniform(0.6, 2.5)
+        yaw_t[s:], roll_t[s:] = y, c.rng.uniform(-1.4, 1.4)
         prev = y
+    return spring(yaw_t, c.fps, 3.5, 1.0), spring(roll_t, c.fps, 3.5, 1.0)
 
-    def drift(sigma: float, theta: float = 1.2) -> np.ndarray:
-        x, out, dt = 0.0, np.empty(n), 1 / fps
-        for i in range(n):
-            x += -theta * x * dt + sigma * np.sqrt(dt) * rng.normal()
-            out[i] = x
-        return out
 
-    curves["yaw"] = (spring(yaw_t, fps, 3.5, 1.0) + drift(0.6)) * st.sway
-    curves["roll"] = (spring(roll_t, fps, 3.5, 1.0) + drift(0.35)) * st.sway
-    curves["pitch"] = pitch + drift(0.4) * st.sway
+def build(env_voice: np.ndarray, fps: float, lead: float = 0.5, tail: float = 0.7,
+          style: Style | None = None) -> dict[str, np.ndarray]:
+    """All curves for a video of ``lead + voice + tail`` seconds."""
+    st = style or Style()
+    n_lead, n_tail = int(round(lead * fps)), int(round(tail * fps))
+    c = _Ctx(np.concatenate([np.zeros(n_lead), env_voice, np.zeros(n_tail)]), fps, st)
+    curves = _mouth(c)
+    curves["smile"] = _smile(c, curves["jaw"])
+    curves["brow"] = _brows(c)
+    curves["blink"] = _blinks(c)
+    curves["gaze_x"], curves["gaze_y"] = _gaze(c)
+    pitch = _nods(c)
+    yaw, roll = _turns(c)
+    curves["yaw"] = (yaw + _drift(c, 0.6)) * st.sway
+    curves["roll"] = (roll + _drift(c, 0.35)) * st.sway
+    curves["pitch"] = pitch + _drift(c, 0.4) * st.sway
     return curves

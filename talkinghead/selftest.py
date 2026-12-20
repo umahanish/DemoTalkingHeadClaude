@@ -1,6 +1,6 @@
-"""End-to-end check with the synthetic face and voice. No photo, no internet needed.
+"""End-to-end check with the synthetic face and voice in examples/. No photo needed.
 
-    python -m talkinghead.selftest            # quick (about 10-30 s)
+    python -m talkinghead.selftest            # quick (about 10-30 s), results in output/selftest/
     python -m talkinghead.selftest --detect   # also run MediaPipe face detection
 
 Checks that a video with sound comes out, that the mouth opens when the voice is
@@ -13,12 +13,11 @@ import argparse
 import json
 import os
 import subprocess
-import tempfile
 
 import cv2
 import numpy as np
 
-from . import compose, landmarks, make, synthetic
+from . import compose, landmarks, make, paths
 
 
 def _frames(path: str, size: int) -> np.ndarray:
@@ -27,15 +26,13 @@ def _frames(path: str, size: int) -> np.ndarray:
     return np.frombuffer(raw, np.uint8).reshape(-1, size, size).astype(np.float32)
 
 
-def run(out_dir: str, detect: bool = False) -> None:
+def run(detect: bool = False) -> None:
     size = 256
-    rgb, kp = synthetic.face()
-    photo = os.path.join(out_dir, "synthetic_face.png")
-    kp_path = os.path.join(out_dir, "synthetic_face.keypoints.json")
-    voice = os.path.join(out_dir, "babble.wav")
-    cv2.imwrite(photo, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-    landmarks.save(kp, kp_path)
-    synthetic.write_wav(voice, synthetic.babble(6.0))
+    out_dir = paths.output_dir("selftest")
+    photo, voice = "synthetic_face.png", "babble.wav"
+    kp_name = "synthetic_face.keypoints.json"
+    rgb = landmarks.load_photo(paths.input_file(photo, (paths.EXAMPLES,)))
+    kp = landmarks.load(paths.input_file(kp_name, (paths.EXAMPLES,)))
 
     if detect:
         found = landmarks.detect(rgb)
@@ -44,8 +41,8 @@ def run(out_dir: str, detect: bool = False) -> None:
         assert err < 0.08 * fw, f"MediaPipe put the mouth corner {err:.0f}px from where it is"
         print("ok  MediaPipe found the face")
 
-    args = ["--photo", photo, "--audio", voice, "--out", out_dir, "--keypoints", kp_path,
-            "--size", str(size), "--workers", "2"]
+    args = ["--photo", photo, "--audio", voice, "--out", "selftest", "--keypoints", kp_name,
+            "--size", str(size), "--workers", "2", "--nod", "0", "--sway", "0"]  # keep the head still
     make.main(args + ["--preview"])
     assert os.path.exists(os.path.join(out_dir, "preview.jpg")), "no preview.jpg"
     print("ok  preview.jpg")
@@ -97,15 +94,9 @@ def run(out_dir: str, detect: bool = False) -> None:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", help="keep the test files here (default: a temporary folder)")
     ap.add_argument("--detect", action="store_true", help="also test MediaPipe face detection")
     a = ap.parse_args(argv)
-    if a.out:
-        os.makedirs(a.out, exist_ok=True)
-        run(a.out, a.detect)
-    else:
-        with tempfile.TemporaryDirectory() as tmp:
-            run(tmp, a.detect)
+    run(a.detect)
 
 
 if __name__ == "__main__":

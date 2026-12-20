@@ -1,8 +1,9 @@
 """Put the talking head in a round, ringed window on slides, a screen recording or a picture.
 
-    python -m talkinghead.compose --head output/talking_head.mp4 --background slides.mp4 \
-        --out output/final.mp4 --corner br --diameter 260
+    python -m talkinghead.compose --background slides.mp4 --out final.mp4 --corner br --diameter 260
 
+The talking head is read from output/ (``--run NAME`` for output/NAME), the
+background from input/ (or examples/); the result is written next to the head.
 The background can be a video or a still image. The result takes the sound of
 the talking head and lasts as long as the head video (a shorter background
 video is frozen on its last frame).
@@ -19,6 +20,7 @@ import tempfile
 import cv2
 import numpy as np
 
+from . import paths
 from .audio import ffmpeg_exe
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
@@ -85,17 +87,22 @@ def overlay(head: str, background: str, out: str, corner: str = "br", diameter: 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--head", required=True, help="talking_head.mp4 from talkinghead.make")
-    ap.add_argument("--background", required=True, help="video or image")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--run", help="sub-folder of output/ that holds the head (default: output/)")
+    ap.add_argument("--head", default="talking_head.mp4", help="head video in that folder")
+    ap.add_argument("--background", required=True, help="video or image in input/")
+    ap.add_argument("--out", default="final.mp4", help="file name to write in that folder")
     ap.add_argument("--corner", choices=["tl", "tr", "bl", "br"], default="br")
     ap.add_argument("--diameter", type=int, default=260)
     ap.add_argument("--margin", type=int, default=40)
     ap.add_argument("--ring", type=int, default=6, help="ring width in pixels, 0 for none")
     ap.add_argument("--ring-colour", default="ffffff", help="hex colour, e.g. 5b2a86")
     a = ap.parse_args(argv)
-    overlay(a.head, a.background, a.out, a.corner, a.diameter, a.margin, a.ring, a.ring_colour)
-    print(f"wrote {a.out}")
+    run = paths.output_dir(a.run)
+    head = paths.input_file(a.head, (run,))
+    background = paths.input_file(a.background)
+    out = paths.file_in(run, a.out)
+    overlay(head, background, out, a.corner, a.diameter, a.margin, a.ring, a.ring_colour)
+    print(f"wrote {out}")
 
 
 if __name__ == "__main__":

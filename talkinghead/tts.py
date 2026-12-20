@@ -1,6 +1,8 @@
 """Optional: turn a script into a voice-over with the computer's own offline voices.
 
-    python -m talkinghead.tts --text-file script.txt --out input/voice.wav
+    python -m talkinghead.tts --text-file script.txt --out voice.wav
+
+The script is read from input/ and the voice-over is written to input/.
 
 Uses pyttsx3, which talks to Windows SAPI5 voices, macOS system voices, or
 eSpeak on Linux (``pip install pyttsx3``). Nothing is sent to the internet and
@@ -14,6 +16,7 @@ import os
 import subprocess
 import sys
 
+from . import paths
 from .audio import ffmpeg_exe
 
 
@@ -45,9 +48,9 @@ def speak_to_file(text: str, out: str, voice: str | None = None, rate: int = 165
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--text-file", help="plain text script")
+    ap.add_argument("--text-file", help="plain text script in input/")
     ap.add_argument("--text", help="or the script itself")
-    ap.add_argument("--out", default="input/voice.wav")
+    ap.add_argument("--out", default="voice.wav", help="file name to write in input/")
     ap.add_argument("--voice", help="voice id from --list-voices")
     ap.add_argument("--rate", type=int, default=165, help="words per minute")
     ap.add_argument("--list-voices", action="store_true")
@@ -55,11 +58,15 @@ def main(argv=None) -> None:
     if a.list_voices:
         list_voices()
         return
-    text = a.text or (open(a.text_file, encoding="utf-8").read() if a.text_file else None)
+    text = a.text
+    if a.text_file:
+        with open(paths.input_file(a.text_file, (paths.INPUT,)), encoding="utf-8") as f:
+            text = f.read()
     if not text:
         ap.error("give --text or --text-file")
-    speak_to_file(text, a.out, a.voice, a.rate)
-    print(f"wrote {a.out}")
+    out = paths.file_in(paths.INPUT, a.out)
+    speak_to_file(text, out, a.voice, a.rate)
+    print(f"wrote {out}")
 
 
 if __name__ == "__main__":

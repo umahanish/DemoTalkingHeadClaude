@@ -1,9 +1,10 @@
 """Photo + voice-over -> talking-head video. The one command most people need.
 
-    python -m talkinghead.make --photo input/me.jpg --audio input/voice.mp3 --out output/
+    python -m talkinghead.make --photo me.jpg --audio voice.mp3
 
-Writes ``output/talking_head.mp4`` (square, with sound), ``output/keypoints.json``
-and ``output/keypoints.png`` (check the dots sit on eyes, lips and jaw).
+The photo and voice are read from input/ (or examples/). Results go to output/,
+or to output/NAME with ``--out NAME``: ``talking_head.mp4`` (square, with sound),
+``keypoints.json`` and ``keypoints.png`` (check the dots sit on eyes, lips and jaw).
 Add ``--preview`` to render six still frames into ``output/preview.jpg`` first:
 it takes seconds and shows whether the photo works before the full render.
 """
@@ -20,7 +21,7 @@ from concurrent.futures import ProcessPoolExecutor
 import cv2
 import numpy as np
 
-from . import audio, landmarks, motion
+from . import audio, landmarks, motion, paths
 from .face import Face
 
 _FACE: Face | None = None
@@ -38,10 +39,10 @@ def _frame(i: int) -> bytes:
     return _FACE.render(c, teeth=_TEETH).tobytes()
 
 
-def get_keypoints(photo: np.ndarray, out_dir: str, keypoints: str | None, model: str) -> dict:
+def get_keypoints(photo: np.ndarray, out_dir: str, keypoints: str | None) -> dict:
     if keypoints:
-        return landmarks.load(keypoints)
-    kp = landmarks.detect(photo, model)
+        return landmarks.load(paths.input_file(keypoints, (out_dir, paths.INPUT, paths.EXAMPLES)))
+    kp = landmarks.detect(photo)
     landmarks.save(kp, os.path.join(out_dir, "keypoints.json"))
     cv2.imwrite(os.path.join(out_dir, "keypoints.png"), landmarks.draw_check(photo, kp))
     return kp
@@ -106,11 +107,11 @@ def _progress(k: int, n: int, t0: float) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--photo", required=True, help="front-facing photo, mouth closed")
-    ap.add_argument("--audio", required=True, help="voice-over (mp3, wav, m4a, ...)")
-    ap.add_argument("--out", default="output", help="output folder")
-    ap.add_argument("--keypoints", help="use this key point JSON instead of detecting the face")
-    ap.add_argument("--model", default=landmarks.DEFAULT_MODEL, help="MediaPipe face model file")
+    ap.add_argument("--photo", required=True, help="photo in input/: front-facing, mouth closed")
+    ap.add_argument("--audio", required=True, help="voice-over in input/ (mp3, wav, m4a, ...)")
+    ap.add_argument("--out", help="sub-folder of output/ for the results (default: output/ itself)")
+    ap.add_argument("--keypoints", help="key point JSON (in the output folder, input/ or examples/) "
+                                         "to use instead of detecting the face")
     ap.add_argument("--size", type=int, default=512, help="output video is size x size pixels")
     ap.add_argument("--fps", type=float, default=25)
     ap.add_argument("--zoom", type=float, default=1.0, help=">1 crops tighter on the face")
@@ -132,26 +133,27 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> None:
     a = build_parser().parse_args(argv)
-    os.makedirs(a.out, exist_ok=True)
-    photo = landmarks.load_photo(a.photo)
-    kp = get_keypoints(photo, a.out, a.keypoints, a.model)
+    out_dir = paths.output_dir(a.out)
+    photo_path, audio_path = paths.input_file(a.photo), paths.input_file(a.audio)
+    photo = landmarks.load_photo(photo_path)
+    kp = get_keypoints(photo, out_dir, a.keypoints)
     sx, sy = (float(v) for v in a.shift.split(","))
     face = Face(photo, kp, size=a.size, zoom=a.zoom, shift=(sx, sy))
 
-    env = audio.envelope(audio.decode(a.audio), a.fps)
+    env = audio.envelope(audio.decode(audio_path), a.fps)
     style = motion.Style(jaw=a.jaw, lips=a.lips, nod=a.nod, sway=a.sway, smile=a.smile,
                          expressiveness=a.expressiveness, glance=a.glance, seed=a.seed)
     curves = motion.build(env, a.fps, a.lead, a.tail, style)
-    with open(os.path.join(a.out, "curves.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out_dir, "curves.json"), "w", encoding="utf-8") as f:
         json.dump({"fps": a.fps, "lead": a.lead, **{k: np.round(v, 4).tolist() for k, v in curves.items()}}, f)
 
     teeth = not a.no_teeth
     if a.preview:
-        preview(face, curves, os.path.join(a.out, "preview.jpg"), teeth)
-        print(f"wrote {os.path.join(a.out, 'preview.jpg')}")
+        preview(face, curves, os.path.join(out_dir, "preview.jpg"), teeth)
+        print(f"wrote {os.path.join(out_dir, 'preview.jpg')}")
         return
-    out = os.path.join(a.out, "talking_head.mp4")
-    encode(face, curves, a.audio, a.lead, a.fps, out, a.workers, teeth)
+    out = os.path.join(out_dir, "talking_head.mp4")
+    encode(face, curves, audio_path, a.lead, a.fps, out, a.workers, teeth)
     print(f"wrote {out}  ({len(curves['jaw']) / a.fps:.1f} s, {a.size}x{a.size})")
 
 

@@ -41,7 +41,8 @@ source .venv/bin/activate
 (Linux: `sudo apt install ffmpeg libegl1 libgles2`, then `bash scripts/setup.sh`.)
 
 The setup creates `.venv`, installs the packages in `requirements.txt`, downloads the MediaPipe face
-model (about 4 MB) into `models/`, and runs `python -m talkinghead.selftest`, which must end with `PASS`.
+model (about 4 MB) into `models/`, and runs `python -m talkinghead.selftest`, which must end with `PASS`
+(its files go to `output/selftest/`).
 
 ## 2. Make your talking head
 
@@ -51,12 +52,12 @@ model (about 4 MB) into `models/`, and runs `python -m talkinghead.selftest`, wh
 
 ```powershell
 # Windows
-powershell -ExecutionPolicy Bypass -File scripts\make_talking_head.ps1 input\me.jpg input\voice.mp3
+powershell -ExecutionPolicy Bypass -File scripts\make_talking_head.ps1 me.jpg voice.mp3
 ```
 
 ```bash
 # macOS / Linux
-bash scripts/make_talking_head.sh input/me.jpg input/voice.mp3
+bash scripts/make_talking_head.sh me.jpg voice.mp3
 ```
 
 3. Look at the results in `output/`:
@@ -67,10 +68,14 @@ bash scripts/make_talking_head.sh input/me.jpg input/voice.mp3
 The same thing step by step (useful when you want to change options):
 
 ```bash
-python -m talkinghead.make --photo input/me.jpg --audio input/voice.mp3 --out output --preview
-python -m talkinghead.make --photo input/me.jpg --audio input/voice.mp3 --out output \
-       --keypoints output/keypoints.json --size 720
+python -m talkinghead.make --photo me.jpg --audio voice.mp3 --preview
+python -m talkinghead.make --photo me.jpg --audio voice.mp3 --keypoints keypoints.json --size 720
 ```
+
+**Where files go.** The tool only reads from `input/` (and the shipped `examples/`) and only writes to
+`output/`. Give file names, not paths: `me.jpg`, `input/me.jpg` and `input\me.jpg` all mean the same file.
+Add `--out NAME` to keep a run in its own folder, `output/NAME/`. Keeping to these folders means a
+command can never read or overwrite files elsewhere on your computer.
 
 ### A good photo
 
@@ -88,17 +93,18 @@ offline:
 ```bash
 pip install -r requirements-optional.txt
 python -m talkinghead.tts --list-voices
-python -m talkinghead.tts --text-file script.txt --out input/voice.wav
+python -m talkinghead.tts --text-file script.txt --out voice.wav   # both in input/
 ```
 
 ### Put it on your slides or a screen recording
 
 ```bash
-python -m talkinghead.compose --head output/talking_head.mp4 --background slides.mp4 \
-       --out output/final.mp4 --corner br --diameter 260 --ring-colour ffffff
+python -m talkinghead.compose --background slides.mp4 --out final.mp4 --corner br --diameter 260
 ```
 
-The background can be a video or an image (png/jpg). The head sits in a round window with a ring.
+The background (a video or a png/jpg image) is read from `input/`; the head is `output/talking_head.mp4`
+(use `--run NAME` for `output/NAME/`), and `final.mp4` is written next to it. The head sits in a round
+window with a ring (`--ring-colour ffffff`, `--ring 0` for none).
 
 ## 3. Options
 
@@ -116,7 +122,8 @@ The background can be a video or an image (png/jpg). The head sits in a round wi
 | `--seed` | 7 | Another number gives another, equally natural, take. |
 | `--preview` | off | Only write `preview.jpg`. |
 | `--workers` | CPUs − 1 | Parallel processes. |
-| `--keypoints` | detect | Reuse a key point file (skips face detection). |
+| `--out` | `output/` | Put this run in `output/NAME/`. |
+| `--keypoints` | detect | Reuse a key point file from the output folder, `input/` or `examples/` (skips face detection). |
 
 Feedback to options: "mouth too big" → `--jaw 0.8 --lips 0.8`; "more alive" → `--nod 1.3 --expressiveness 1.3`;
 "too much head movement" → `--nod 0.6 --sway 0.5`; "different take" → `--seed 21`.
@@ -126,7 +133,7 @@ Feedback to options: "mouth too big" → `--jaw 0.8 --lips 0.8`; "more alive" �
 The skill [`.claude/skills/talking-head/SKILL.md`](.claude/skills/talking-head/SKILL.md) teaches Claude
 how to run this repo. Open the repo folder in Claude Code and ask, for example:
 
-> Make a talking head from input/me.jpg and input/voice.mp3 and put it bottom-right on slides.mp4.
+> Make a talking head from me.jpg and voice.mp3 in input and put it bottom-right on slides.mp4.
 
 Claude Code finds the skill automatically inside this folder. To use it from any folder, copy the
 `talking-head` folder to `~/.claude/skills/` (Windows: `%USERPROFILE%\.claude\skills\`).
@@ -153,6 +160,7 @@ The details, with the formulas, are in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.
 
 | File | What it does |
 |---|---|
+| `talkinghead/paths.py` | The fixed folders the tool may read (`input/`, `examples/`) and write (`output/`). |
 | `talkinghead/landmarks.py` | Finds the face with MediaPipe FaceLandmarker and keeps the points the warp needs. |
 | `talkinghead/audio.py` | Decodes the audio with ffmpeg; loudness envelope per frame. |
 | `talkinghead/motion.py` | Syllables, mouth shapes, blinks, nods, glances, smile as smooth curves. |

@@ -8,9 +8,10 @@ The rest of the pipeline only needs about 20 named points plus three outlines
 
 Usage::
 
-    python -m talkinghead.landmarks --photo input/me.jpg --out output/me.keypoints.json
+    python -m talkinghead.landmarks --photo me.jpg --out me.keypoints.json
 
-It also writes ``<out>.png``, a check image with the points drawn on the photo.
+The photo is read from input/ (or examples/), the JSON is written to output/,
+with ``<out>.png`` beside it: a check image with the points drawn on the photo.
 """
 from __future__ import annotations
 
@@ -22,12 +23,13 @@ import urllib.request
 
 import numpy as np
 
+from . import paths
+
 MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
     "face_landmarker/float16/1/face_landmarker.task"
 )
-DEFAULT_MODEL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                             "models", "face_landmarker.task")
+DEFAULT_MODEL = os.path.join(paths.MODELS, "face_landmarker.task")
 
 # MediaPipe face mesh indices -> our names. "L"/"R" mean the LEFT / RIGHT side of
 # the IMAGE (not of the person).
@@ -133,18 +135,18 @@ def draw_check(photo: np.ndarray, kp: dict) -> np.ndarray:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--photo", required=True)
-    ap.add_argument("--out", required=True, help="key point JSON to write")
-    ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--photo", required=True, help="photo file name in input/")
+    ap.add_argument("--out", default="keypoints.json", help="key point JSON to write in output/")
     a = ap.parse_args(argv)
 
     import cv2
 
-    photo = load_photo(a.photo)
-    kp = detect(photo, a.model)
-    save(kp, a.out)
-    cv2.imwrite(os.path.splitext(a.out)[0] + ".png", draw_check(photo, kp))
-    print(f"wrote {a.out} (check the dots in {os.path.splitext(a.out)[0]}.png)")
+    photo = load_photo(paths.input_file(a.photo))
+    out = paths.file_in(paths.output_dir(), a.out)
+    kp = detect(photo)
+    save(kp, out)
+    cv2.imwrite(os.path.splitext(out)[0] + ".png", draw_check(photo, kp))
+    print(f"wrote {out} (check the dots in {os.path.splitext(out)[0]}.png)")
 
 
 if __name__ == "__main__":
