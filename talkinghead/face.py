@@ -175,27 +175,10 @@ class Face:
                 dy -= brow * 0.022 * fw * g
 
         # --- eyes: gaze (iris shift) and blink (upper-lid curtain)
-        blink = float(c.get("blink", 0))
-        gx, gy = float(c.get("gaze_x", 0)), float(c.get("gaze_y", 0))
         for e in self.eyes:
-            ex = (x - e["c"][0]) / e["hw"]
-            inside = np.clip(1 - ex * ex, 0, 1)
-            yu = e["c"][1] - e["hu"] * np.sqrt(inside)
-            ylo = e["c"][1] + e["hl"] * np.sqrt(inside)
-            if gx or gy:
-                ir = e["iris"]
-                r = 0.5 * (e["hu"] + e["hl"])
-                g = np.exp(-((x - ir[0]) / (0.6 * e["hw"])) ** 2 - ((y - ir[1]) / (1.1 * r)) ** 2)
-                band = smoothstep((y - yu) / (0.25 * r + 1e-3)) * smoothstep((ylo - y) / (0.25 * r + 1e-3))
-                dx += gx * 0.17 * e["hw"] * g * band
-                dy += gy * 0.12 * r * g * band
-            if blink > 0:
-                gap = ylo - yu
-                L = 2.2 * (e["hu"] + e["hl"])
-                above = blink * gap * smoothstep((y - (yu - L)) / L)
-                inband = blink * (ylo - y)
-                d = np.where(y < yu, above, np.where(y <= ylo, inband, 0.0))
-                dy += d.astype(np.float32)
+            ex_, ey_ = self._eye(e, c, x, y)
+            dx += ex_
+            dy += ey_
 
         # --- head rotation about a pivot in the neck, using the rough depth map
         yaw, pitch, roll = (math.radians(float(c.get(k, 0))) for k in ("yaw", "pitch", "roll"))
@@ -215,6 +198,32 @@ class Face:
             Y3 = X1 * math.sin(roll) + Y2 * math.cos(roll)
             dx += (X3 - X) * head
             dy += (Y3 - Y) * head
+        return dx, dy
+
+    @staticmethod
+    def _eye(e: dict, c: dict, x, y):
+        """Displacement for one eye: the iris shifts with the gaze, the upper lid slides down to blink."""
+        dx = np.zeros_like(x, dtype=np.float32)
+        dy = np.zeros_like(y, dtype=np.float32)
+        blink = float(c.get("blink", 0))
+        gx, gy = float(c.get("gaze_x", 0)), float(c.get("gaze_y", 0))
+        ex = (x - e["c"][0]) / e["hw"]
+        inside = np.clip(1 - ex * ex, 0, 1)
+        yu = e["c"][1] - e["hu"] * np.sqrt(inside)
+        ylo = e["c"][1] + e["hl"] * np.sqrt(inside)
+        if gx or gy:
+            ir = e["iris"]
+            r = 0.5 * (e["hu"] + e["hl"])
+            g = np.exp(-((x - ir[0]) / (0.6 * e["hw"])) ** 2 - ((y - ir[1]) / (1.1 * r)) ** 2)
+            band = smoothstep((y - yu) / (0.25 * r + 1e-3)) * smoothstep((ylo - y) / (0.25 * r + 1e-3))
+            dx += gx * 0.17 * e["hw"] * g * band
+            dy += gy * 0.12 * r * g * band
+        if blink > 0:
+            gap = ylo - yu
+            span = 2.2 * (e["hu"] + e["hl"])
+            above = blink * gap * smoothstep((y - (yu - span)) / span)
+            inband = blink * (ylo - y)
+            dy += np.where(y < yu, above, np.where(y <= ylo, inband, 0.0)).astype(np.float32)
         return dx, dy
 
     # ----------------------------------------------------------------- render
@@ -275,7 +284,7 @@ class Face:
         # teeth are fixed to the head: place them by the resting mouth, moved with the head
         head_dx = float(np.mean(upper[:, 0] - xs))
         u = (cols - self.mc[0] - head_dx) / self.mw
-        inner = teeth_mod.paint(rows, cols, top, bot, u, fw, self.mw, self._lip_colour(),
+        inner = teeth_mod.paint(rows, top, bot, u, fw, self.mw, self._lip_colour(),
                                 self._skin_lum(), c, teeth)
         region = out[y0:y1, x0:x1]
         out[y0:y1, x0:x1] = region * (1 - mask[..., None]) + inner * mask[..., None]

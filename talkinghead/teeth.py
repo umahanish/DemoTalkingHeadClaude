@@ -47,8 +47,8 @@ def _row(u: np.ndarray, layout, px_per_u: float):
     return height, gap
 
 
-def paint(rows, cols, top, bot, u, fw, px_per_u, lip, skin_lum, c, teeth=True):
-    """RGB of the mouth interior for a box of ``rows`` x ``cols`` pixel centres.
+def paint(rows, top, bot, u, fw, px_per_u, lip, skin_lum, c, teeth=True):
+    """RGB of the mouth interior for a box of ``rows`` x columns (one value per column in ``top``).
 
     ``top``/``bot``: per-column y of the upper and lower lip edge; ``u``: per-column
     position across the resting mouth (-1 .. 1); ``c``: the frame's curve values.
