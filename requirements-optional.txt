@@ -1,0 +1,2 @@
+# offline text-to-speech with the computer's own voices (talkinghead.tts)
+pyttsx3>=2.90
