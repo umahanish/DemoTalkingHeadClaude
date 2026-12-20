@@ -11,6 +11,9 @@ It runs on an ordinary laptop CPU (about real time at 512 x 512).
 [`examples/example_output.mp4`](examples/example_output.mp4) is the matching video, voiced by a
 wordless "babble" track made by the same file.*
 
+Showing it to a class? [docs/DEMO-GUIDE.md](docs/DEMO-GUIDE.md) is a presenter's guide: what to prepare,
+a 15-minute run with what to say, the usual student questions, and what to do if something fails.
+
 ---
 
 ## 1. Set up (once)
@@ -156,7 +159,8 @@ voice ─► audio.py ─────► loudness per video frame
           make.py ───► frames in parallel ─► ffmpeg ─► talking_head.mp4 (+ compose.py overlay)
 ```
 
-The details, with the formulas, are in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+The details, with the formulas, are in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md). To present it live,
+see [docs/DEMO-GUIDE.md](docs/DEMO-GUIDE.md).
 
 | File | What it does |
 |---|---|
