@@ -28,7 +28,7 @@ def probe(path: str) -> dict:
     ffprobe = shutil.which("ffprobe") or os.path.join(
         os.path.dirname(ffmpeg_exe()), "ffprobe" + (".exe" if os.name == "nt" else ""))
     out = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                          "stream=width,height:format=duration", "-of", "json", path],
+                          "stream=width,height:format=duration", "-of", "json", os.path.abspath(path)],
                          check=True, capture_output=True, text=True).stdout
     j = json.loads(out)
     return {"w": j["streams"][0]["width"], "h": j["streams"][0]["height"],
@@ -56,6 +56,8 @@ def circle_assets(d: int, ring: int, colour: tuple[int, int, int], folder: str) 
 
 def overlay(head: str, background: str, out: str, corner: str = "br", diameter: int = 260,
             margin: int = 40, ring: int = 6, ring_colour: str = "ffffff") -> None:
+    # absolute paths never start with "-", so ffmpeg can't read a file name as an option
+    head, background, out = (os.path.abspath(p) for p in (head, background, out))
     info = probe(head)
     W, H = probe(background)["w"], probe(background)["h"]
     D = diameter + 2 * ring

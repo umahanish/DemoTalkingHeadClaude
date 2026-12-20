@@ -22,7 +22,7 @@ from . import compose, landmarks, make, synthetic
 
 
 def _frames(path: str, size: int) -> np.ndarray:
-    raw = subprocess.run([compose.ffmpeg_exe(), "-v", "error", "-i", path, "-f", "rawvideo",
+    raw = subprocess.run([compose.ffmpeg_exe(), "-v", "error", "-i", os.path.abspath(path), "-f", "rawvideo",
                           "-pix_fmt", "gray", "-"], check=True, capture_output=True).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, size, size).astype(np.float32)
 

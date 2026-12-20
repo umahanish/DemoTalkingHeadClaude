@@ -67,6 +67,7 @@ def preview(face: Face, curves: dict, path: str, teeth: bool = True) -> list[int
 def encode(face: Face, curves: dict, audio_path: str, lead: float, fps: float, out: str,
            workers: int, teeth: bool = True, crf: int = 20) -> None:
     n, S = len(curves["jaw"]), face.size
+    audio_path, out = os.path.abspath(audio_path), os.path.abspath(out)  # never read as ffmpeg options
     cmd = [audio.ffmpeg_exe(), "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{S}x{S}", "-r", str(fps), "-i", "-",
            "-i", audio_path,

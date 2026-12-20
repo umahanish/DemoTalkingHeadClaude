@@ -32,7 +32,8 @@ def speak_to_file(text: str, out: str, voice: str | None = None, rate: int = 165
     if voice:
         eng.setProperty("voice", voice)
     eng.setProperty("rate", rate)
-    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    out = os.path.abspath(out)  # never read as an ffmpeg option
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     # macOS voices write AIFF whatever the file name says; Windows and Linux write WAV
     raw = os.path.splitext(out)[0] + (".raw.aiff" if sys.platform == "darwin" else ".raw.wav")
     eng.save_to_file(text, raw)

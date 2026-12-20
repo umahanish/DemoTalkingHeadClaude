@@ -6,6 +6,7 @@ jaw, the syllables, the nods and the phrase boundaries.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 
@@ -25,7 +26,8 @@ def ffmpeg_exe() -> str:
 
 def decode(path: str, sr: int = SAMPLE_RATE) -> np.ndarray:
     """Decode any audio file to mono float32 samples at ``sr`` Hz."""
-    cmd = [ffmpeg_exe(), "-v", "error", "-i", path, "-ac", "1", "-ar", str(sr),
+    # absolute paths never start with "-", so ffmpeg can't read a file name as an option
+    cmd = [ffmpeg_exe(), "-v", "error", "-i", os.path.abspath(path), "-ac", "1", "-ar", str(sr),
            "-f", "f32le", "-"]
     raw = subprocess.run(cmd, check=True, capture_output=True).stdout
     return np.frombuffer(raw, dtype=np.float32).copy()
