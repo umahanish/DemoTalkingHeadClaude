@@ -17,13 +17,80 @@ import subprocess
 import cv2
 import numpy as np
 
-from . import compose, landmarks, make, paths
+from . import audio, compose, landmarks, make, motion, paths, visemes
 
 
 def _frames(path: str, size: int) -> np.ndarray:
     raw = subprocess.run([compose.ffmpeg_exe(), "-v", "error", "-i", os.path.abspath(path), "-f", "rawvideo",
                           "-pix_fmt", "gray", "-"], check=True, capture_output=True).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, size, size).astype(np.float32)
+
+
+def check_mouth_shapes() -> None:
+    """Each speech sound gets its own mouth: closed for m, open for ah, round for oo, wide for ee."""
+    fps = 25.0
+    phones = [("SIL", 0, 0.3), ("M", 0.3, 0.45), ("AA", 0.45, 0.75), ("UW", 0.75, 1.05),
+              ("IY", 1.05, 1.35), ("F", 1.35, 1.55), ("SIL", 1.55, 1.9)]
+    t = np.arange(int(1.9 * fps)) / fps
+    env = np.where((t > 0.3) & (t < 1.55), 0.7, 0.0)
+    c = motion.build(env, fps, lead=0.0, tail=0.0, phones=phones)
+
+    def mid(a, b, k):
+        return c[k][int((a + b) / 2 * fps)]
+
+    assert mid(0.3, 0.45, "jaw") < 0.08 and mid(0.3, 0.45, "press") > 0.5, "lips don't close for m"
+    assert mid(0.45, 0.75, "jaw") > 0.6, "mouth doesn't open for ah"
+    assert mid(0.75, 1.05, "round") > 0.6, "lips don't round for oo"
+    assert mid(1.05, 1.35, "spread") > 0.6, "lips don't spread for ee"
+    assert mid(1.35, 1.55, "fv") > 0.4, "lower lip doesn't tuck for f"
+    print("ok  mouth shapes: closed m, open ah, round oo, wide ee, tucked f")
+    if visemes.available():
+        found = visemes.recognise(audio.decode(paths.input_file("babble.wav", (paths.EXAMPLES,))),
+                                  audio.SAMPLE_RATE)
+        assert found, "pocketsphinx found no speech sounds"
+        print(f"ok  pocketsphinx recognised {len(found)} speech sounds")
+    else:
+        print("--  pocketsphinx not installed: skipped speech-sound recognition")
+
+
+def check_teeth(rgb: np.ndarray, kp: dict) -> None:
+    """Separate, bright upper and lower teeth in a wide-open mouth; nothing painted when closed."""
+    from .face import Face
+
+    face = Face(rgb, kp, size=512)
+    c = {"jaw": 1.0, "upper": 0.4}
+    lum = np.array([0.3, 0.59, 0.11], np.float32)
+    with_t = face.render(c).astype(np.float32) @ lum
+    no_t = face.render(c, teeth=False).astype(np.float32) @ lum
+    closed = face.render({}).astype(np.float32) @ lum
+    mx = int(face.mc[0])
+    upper, lower = face.lip_edges(c)
+    top = int(np.ceil(np.interp(mx, upper[:, 0], upper[:, 1]))) + 1
+    bot = int(np.floor(np.interp(mx, lower[:, 0], lower[:, 1]))) - 1
+    assert bot - top > 8, "the mouth doesn't open"
+    w = int(0.55 * face.mw)
+    region = (slice(top, bot + 1), slice(mx - w, mx + w))
+    teeth = np.abs(with_t[region] - no_t[region]) > 20
+    assert teeth.mean() > 0.3, f"too little of the opening shows teeth ({teeth.mean():.0%})"
+    tooth_lum = with_t[region][teeth].mean()
+    assert tooth_lum > 0.8 * face._skin_lum(), f"teeth too dull ({tooth_lum:.0f})"
+    assert tooth_lum > no_t[region][teeth].mean() + 60, "teeth don't stand out from the mouth"
+    # upper and lower rows: top and bottom of a column through the front teeth are teeth,
+    # the middle is not (the column avoids the dark line between the two front teeth)
+    col = teeth[:, w + max(2, int(0.08 * face.mw))]
+    k = max(2, len(col) // 5)
+    assert col[:k].mean() > 0.5, "upper row of teeth missing"
+    assert col[-k:].mean() > 0.5, "lower row of teeth missing"
+    assert not col[len(col) // 2 - 1: len(col) // 2 + 1].all(), "no dark gap between the rows"
+    # separate teeth: dark gaps along a row through the upper teeth
+    prof = with_t[top + 2, mx - w: mx + w]
+    dips = [i for i in range(2, len(prof) - 2)
+            if prof[i] < min(prof[i - 2], prof[i + 2]) - 4 and prof[i] <= prof[i - 1] and prof[i] <= prof[i + 1]]
+    assert len(dips) >= 4, f"teeth are not separate ({len(dips)} gaps)"
+    shut = (slice(top - 10, bot + 10), slice(mx - w, mx + w))
+    assert np.abs(closed[shut] - face.render({}, teeth=False).astype(np.float32)[shut] @ lum).max() < 1, \
+        "something is painted in a closed mouth"
+    print(f"ok  teeth: upper and lower rows, {len(dips)} gaps, brightness {tooth_lum:.0f}")
 
 
 def run(detect: bool = False) -> None:
@@ -80,6 +147,9 @@ def run(detect: bool = False) -> None:
         shut, open_ = eye[blink > 0.8].mean(), eye[blink < 0.05].mean()
         assert abs(shut - open_) > 8, "blinks do not change the eye"
         print("ok  blinks close the eyes")
+
+    check_mouth_shapes()
+    check_teeth(rgb, kp)
 
     bg = os.path.join(out_dir, "background.png")
     canvas = np.full((360, 640, 3), (60, 40, 30), np.uint8)

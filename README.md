@@ -89,8 +89,21 @@ command can never read or overwrite files elsewhere on your computer.
 
 ### The voice-over
 
-Any audio file works: mp3, wav, m4a. Your own recording sounds best (Voice Recorder on Windows,
-Voice Memos or QuickTime on macOS). To make one from a script with the computer's built-in voices,
+Any audio file works: `voice.m4a` straight from Voice Recorder (Windows) or Voice Memos (macOS), mp3 or
+wav. Your own recording sounds best.
+
+**Mouth shapes per speech sound.** PocketSphinx (installed by the setup) recognises the speech sounds in
+the voice-over offline, and each sound gets its own mouth: lips pressed for m, b, p; lower lip under the
+teeth for f, v; rounded for oo, w; wide for ee; open for ah. For the most exact timing, put the text of
+the voice-over in `input/script.txt` and add `--script script.txt`: the words are then aligned to the
+audio (English; words not in its dictionary are skipped). `--lipsync loudness` switches back to the
+simpler mouth that only follows the loudness. The sounds found are saved in `output/phonemes.json`.
+
+**Teeth.** Your photo has a closed mouth, so the teeth are drawn: separate upper and lower teeth with
+gaps and shading, lit to match your face. `--no-teeth` leaves a plain dark opening.
+
+To make a voice-over from a script with the computer's built-in voices,
+offline: To make one from a script with the computer's built-in voices,
 offline:
 
 ```bash
@@ -121,6 +134,8 @@ window with a ring (`--ring-colour ffffff`, `--ring 0` for none).
 | `--expressiveness` | 1.0 | Brow movement. |
 | `--glance` | left | Side the presenter sometimes looks to (towards your slides): `left`, `right`, `none`. |
 | `--lead`, `--tail` | 0.5, 0.7 | Calm seconds before and after the voice. |
+| `--script` | none | Text of the voice-over (in `input/`), for exact per-sound mouth shapes. |
+| `--lipsync` | auto | `phonemes` (a shape per speech sound), `loudness` (rhythm only), or `auto`. |
 | `--no-teeth` | off | Plain dark mouth opening. |
 | `--seed` | 7 | Another number gives another, equally natural, take. |
 | `--preview` | off | Only write `preview.jpg`. |
@@ -146,6 +161,7 @@ Claude Code finds the skill automatically inside this folder. To use it from any
 ```
 photo ─► landmarks.py ─► ~20 named points + face oval + inner lip lines (MediaPipe, CPU)
 voice ─► audio.py ─────► loudness per video frame
+voice ─► visemes.py ───► speech sounds (PocketSphinx) ─► a mouth shape per sound
                          │
                          ▼
           motion.py ─► 12 curves per frame: jaw, spread, round, upper lip, smile, brows,
@@ -167,6 +183,8 @@ see [docs/DEMO-GUIDE.md](docs/DEMO-GUIDE.md).
 | `talkinghead/paths.py` | The fixed folders the tool may read (`input/`, `examples/`) and write (`output/`). |
 | `talkinghead/landmarks.py` | Finds the face with MediaPipe FaceLandmarker and keeps the points the warp needs. |
 | `talkinghead/audio.py` | Decodes the audio with ffmpeg; loudness envelope per frame. |
+| `talkinghead/visemes.py` | Speech sounds with PocketSphinx (with `--script`: word alignment) and the mouth shape for each. |
+| `talkinghead/teeth.py` | Draws the open mouth: cavity, tongue, separate lower and upper teeth. |
 | `talkinghead/motion.py` | Syllables, mouth shapes, blinks, nods, glances, smile as smooth curves. |
 | `talkinghead/face.py` | The face model: displacement field, inverse warp, mouth interior. |
 | `talkinghead/make.py` | Command line: photo + voice → video or preview. |
@@ -178,11 +196,10 @@ see [docs/DEMO-GUIDE.md](docs/DEMO-GUIDE.md).
 ## Limits
 
 - It bends one photo; the head turns a few degrees, never to profile.
-- Mouth shapes follow the loudness and the syllable rhythm, not exact phonemes, so it reads as natural
-  speech but is not lip-reading accurate.
+- Mouth shapes follow the recognised speech sounds, but recognition without a script makes mistakes,
+  and the recogniser knows English only. With `--script` the timing is much closer.
 - The inside of the mouth is painted, not taken from the person.
-- Tested on Linux in the cloud. The Windows and macOS scripts follow the same steps but were not run on
-  those systems yet.
+- Tested on Linux in the cloud and on Windows 11 with Python 3.12; macOS not yet.
 
 ## Using real people's faces
 
@@ -195,6 +212,7 @@ publish that the presenter video is generated. Keep photos and voices of real pe
 Inspired by [AkshayRDeshmukh/TalkingHeadWithClaude](https://github.com/AkshayRDeshmukh/TalkingHeadWithClaude),
 which showed the idea of animating one photo with plain math on a CPU. That repository has no licence,
 so no code was copied: this is an independent implementation written for this repo.
-MediaPipe and its face landmarker model are by Google (Apache-2.0).
+MediaPipe and its face landmarker model are by Google (Apache-2.0). PocketSphinx and its English models are
+by Carnegie Mellon University (BSD-style licence).
 
 No licence has been chosen for this repository yet.

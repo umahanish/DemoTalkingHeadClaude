@@ -23,12 +23,23 @@ ffmpeg decodes the voice to 16 kHz mono. For every video frame:
 4. a follower that rises instantly and falls by 45 % per frame, so the mouth opens on time and closes
    a little more softly.
 
-## 3. Animation curves (`motion.py`)
+## 3. Speech sounds (`visemes.py`)
+
+PocketSphinx recognises the phonemes of the voice-over offline: with only the audio it uses its phoneme
+recogniser; with `--script` it first aligns the known words to the audio and takes their phonemes from
+its pronouncing dictionary (on a test clip the word starts landed within about 0.05 s of the true ones).
+Each phoneme maps to one of 20 mouth shapes (visemes), each a fixed set of values for jaw, spread,
+round, upper lip, press (m, b, p), f/v tuck and tongue tip. Every video frame takes the shape of the sound
+heard 0.04 s later, because the mouth forms a sound just before it is heard. Without PocketSphinx the
+older loudness mouth below is used.
+
+## 4. Animation curves (`motion.py`)
 
 | Curve | Built from |
 |---|---|
-| `jaw` | loudness^0.75 × the jaw size of the current mouth shape; some quiet troughs between syllables become full closures (m, b, p). Smoothed by a spring (ω = 26 rad/s, ζ = 0.75). |
-| `spread`, `round`, `upper` | Each syllable (a loudness peak above 0.25, at least 3 frames apart) draws a mouth shape: *ah, eh, ee, oh, oo, ff* with fixed jaw/spread/round/upper-lip values. A spring (ω = 20, ζ = 0.9) blends one shape into the next, which is what real speech does (coarticulation). |
+| `jaw` | With phonemes: the shape's jaw × (0.55 + 0.6 × loudness), and a little below zero for m, b, p so the lips really close; spring ω = 30, ζ = 0.8. Without: loudness^0.75 × the jaw size of the current mouth shape; some quiet troughs between syllables become full closures. |
+| `spread`, `round`, `upper` | With phonemes: the values of each sound's shape. Without: each syllable (a loudness peak above 0.25, at least 3 frames apart) draws a mouth shape *ah, eh, ee, oh, oo, ff*. Either way a spring (ω ≈ 20, ζ = 0.9) blends one shape into the next, which is what real speech does (coarticulation). |
+| `press`, `fv`, `tongue` | Lips pressed (m, b, p), lower lip under the upper teeth (f, v), tongue tip up (l, th). Phonemes only. |
 | `smile` | 0.55 for the first and last two seconds, 0.12 otherwise, eased while the mouth is open. |
 | `brow` | a lift at every phrase start and on 30 % of stressed syllables. |
 | `blink` | every 2.5–5.5 s at random, plus 35 % of phrase ends; 80 ms to close, 150 ms to open. |
@@ -45,7 +56,7 @@ The spring is a damped mass-spring, integrated with four sub-steps per frame:
 a = ω² (target − y) − 2 ζ ω v ;   v += a dt ;   y += v dt
 ```
 
-## 4. The displacement field (`face.py`)
+## 5. The displacement field (`face.py`)
 
 For every point `(x, y)` of the cropped photo, `D(x, y) = (dx, dy)` says where it moves. `D` is the sum of:
 
@@ -55,6 +66,7 @@ For every point `(x, y)` of the cropped photo, `D(x, y) = (dx, dy)` says where i
   Near the lips the drop is multiplied by `(1 − (u/0.92)²)^0.9` (`u` = −1 … 1 across the mouth), so the
   opening is a lens with closed corners, not a slot.
 - **Upper lip.** A band above the line lifts a little on open vowels, which shows the teeth.
+- **Press and tuck.** For m, b, p the lips press together; for f, v the lower lip rises under the upper teeth.
 - **Mouth corners.** A Gaussian bump at each corner moves out for *spread*, in for *round*, up and out for
   *smile*, and down slightly with the jaw.
 - **Cheeks.** Rise with the smile.
@@ -67,7 +79,7 @@ For every point `(x, y)` of the cropped photo, `D(x, y) = (dx, dy)` says where i
   Each point is rotated about a pivot in the neck by yaw, pitch and roll, and the result is weighted by a
   soft head mask so the shoulders stay put.
 
-## 5. Drawing a frame
+## 6. Drawing a frame
 
 `D` says where photo points go, but a frame needs the opposite: for each output pixel `p`, the photo
 point `q` with `q + D(q) = p`. Eight fixed-point steps find it:
@@ -81,11 +93,16 @@ This converges because each term is small and smooth compared with its own size.
 
 Where the lips part there is nothing in the photo to show. The lip line is pushed through `D` twice
 (just above and just below), which gives the new upper and lower edges of the opening. Inside that
-shape, drawn anti-aliased, we paint a dark cavity, an upper row of teeth whose height grows with the
-opening, and a hint of tongue in wide openings, all with colours taken from the person's lips so they
-match the light. When the mouth is closed nothing is painted and the frame is the original photo.
+shape, drawn anti-aliased, `teeth.py` paints a dark cavity, a tongue, and separate lower and upper teeth.
+The teeth are placed by the resting mouth and move with the head, not the lips, so a wide mouth shows
+more of them instead of stretching them. Each tooth (incisors, laterals, pointed canines, premolars) has
+its own width and height, a rounded biting edge and a thin dark gap. Upper teeth hang from the upper lip
+and stand in its shadow at the top; lower teeth stand on the lower lip, shorter and darker; with the jaw
+almost shut (s, z, sh) the rows meet. Enamel is a warm off-white, scaled by the cheek brightness of the
+photo and darker towards the corners. When the mouth is closed nothing is painted and the frame is the
+original photo.
 
-## 6. Video
+## 7. Video
 
 Frames are rendered in parallel processes and streamed straight into ffmpeg (H.264, yuv420p), with the
 voice delayed by `--lead` seconds. No frame files are written to disk.
