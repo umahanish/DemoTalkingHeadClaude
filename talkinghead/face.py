@@ -19,6 +19,8 @@ import math
 import cv2
 import numpy as np
 
+from . import teeth as teeth_mod
+
 
 def smoothstep(x):
     x = np.clip(x, 0.0, 1.0)
@@ -142,6 +144,15 @@ class Face:
         gu = np.exp(-((x - self.mc[0]) / (0.9 * self.mw)) ** 2 - ((y - (yl - 0.03 * fw)) / (0.035 * fw)) ** 2)
         dy -= up * gu * (1 - below)
 
+        # --- lips pressed together (m, b, p) and lower lip tucked under the teeth (f, v)
+        press, fv = float(c.get("press", 0)), float(c.get("fv", 0))
+        if press or fv:
+            lips = np.exp(-((x - self.mc[0]) / (0.95 * self.mw)) ** 4)
+            near_line = np.exp(-((y - yl) / (0.035 * fw)) ** 2)
+            dy += press * 0.004 * fw * lips * near_line * (1 - below)        # upper lip down
+            dy -= press * 0.004 * fw * lips * near_line * below              # lower lip up
+            dy -= fv * 0.014 * fw * lips * np.exp(-((y - yl - 0.02 * fw) / (0.03 * fw)) ** 2) * below
+
         # --- mouth corners: spread / round / smile, and they follow the jaw a little
         spread, rnd = float(c.get("spread", 0)), float(c.get("round", 0))
         for corner, side in ((self.ml, -1.0), (self.mr, 1.0)):
@@ -219,15 +230,12 @@ class Face:
             dy = cv2.remap(Dy, qx, qy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             qx, qy = gx - dx, gy - dy
         out = cv2.remap(self.img, qx, qy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
-        out = self._mouth(out, c, Dx, Dy, teeth)
+        out = self._mouth(out, c, teeth)
         return np.clip(out, 0, 255).astype(np.uint8)
 
-    def _mouth(self, out, c, Dx, Dy, teeth):
-        """Paint the inside of the mouth where the lips have parted."""
-        fw = self.fw
-        xs = self.line_x
-        ys = self.line_y
-        eps = 1.0
+    def lip_edges(self, c: dict) -> tuple[np.ndarray, np.ndarray]:
+        """Upper and lower lip edges of the opening for curve values ``c``: two (n, 2) arrays."""
+        xs, ys, eps = self.line_x, self.line_y, 1.0
         xa = np.concatenate([xs, xs]).astype(np.float32)
         ya = np.concatenate([ys - eps, ys + eps]).astype(np.float32)
         dx, dy = self.field(c, xa, ya)
@@ -236,6 +244,13 @@ class Face:
         # closed mouth gives a zero gap
         upper = np.stack([xa[:n] + dx[:n], ya[:n] + dy[:n] + eps], -1)
         lower = np.stack([xa[n:] + dx[n:], ya[n:] + dy[n:] - eps], -1)
+        return upper, lower
+
+    def _mouth(self, out, c, teeth):
+        """Paint the inside of the mouth where the lips have parted."""
+        fw = self.fw
+        xs = self.line_x
+        upper, lower = self.lip_edges(c)
         gap = lower[:, 1] - upper[:, 1]
         if gap.max() < 1.0:
             return out
@@ -255,31 +270,29 @@ class Face:
         cols = np.arange(x0, x1) + 0.5
         top = np.interp(cols, upper[:, 0], upper[:, 1])
         bot = np.interp(cols, lower[:, 0], lower[:, 1])
-        g = np.maximum(bot - top, 1e-3)
         rows = (np.arange(y0, y1) + 0.5)[:, None]
-        tt = np.clip((rows - top[None, :]) / g[None, :], 0, 1)
-        depth_from_top = rows - top[None, :]
-        u = (cols - self.mc[0]) / self.mw
-        lens = np.clip(1 - u * u, 0, 1) ** 0.5
 
-        # colours taken from the photo so the mouth matches the lighting
-        lip = self._lip_colour()
-        lum = float(np.dot(lip, [0.3, 0.59, 0.11]))
-        light = np.clip(lum / 170.0, 0.4, 0.85)
-        cavity = lip * 0.22 + np.array([6, 0, 0], np.float32)
-        inner = cavity * (0.75 + 0.5 * np.abs(2 * tt - 1))[..., None]
-        if teeth:
-            th = np.clip((g - 0.012 * fw) * 0.45, 0, 0.034 * fw) * lens
-            tmask = smoothstep((th[None, :] - depth_from_top) / 1.2 + 0.5) * (th[None, :] > 0.4)
-            tooth = np.array([206, 197, 183], np.float32) * light
-            shade = 0.82 + 0.18 * smoothstep(depth_from_top / max(1.0, 0.012 * fw))
-            inner = inner * (1 - tmask[..., None]) + (tooth * shade[..., None]) * tmask[..., None]
-        tongue_amt = smoothstep((g - 0.04 * fw) / (0.03 * fw))[None, :] * smoothstep((tt - 0.6) / 0.3)
-        tongue = lip * 0.55
-        inner = inner * (1 - tongue_amt[..., None]) + tongue * tongue_amt[..., None]
+        # teeth are fixed to the head: place them by the resting mouth, moved with the head
+        head_dx = float(np.mean(upper[:, 0] - xs))
+        u = (cols - self.mc[0] - head_dx) / self.mw
+        inner = teeth_mod.paint(rows, cols, top, bot, u, fw, self.mw, self._lip_colour(),
+                                self._skin_lum(), c, teeth)
         region = out[y0:y1, x0:x1]
         out[y0:y1, x0:x1] = region * (1 - mask[..., None]) + inner * mask[..., None]
         return out
+
+    def _skin_lum(self) -> float:
+        """Brightness of the cheeks, so the teeth match the photo's light."""
+        if not hasattr(self, "_skinl"):
+            vals = []
+            for e in self.eyes:
+                cx, cy = (e["c"] + np.array([0, 0.22 * self.fw])).astype(int)
+                r = max(2, int(0.03 * self.fw))
+                patch = self.img[max(0, cy - r): cy + r, max(0, cx - r): cx + r].reshape(-1, 3)
+                if len(patch):
+                    vals.append(float(np.median(patch @ np.array([0.3, 0.59, 0.11], np.float32))))
+            self._skinl = float(np.mean(vals)) if vals else 130.0
+        return self._skinl
 
     def _lip_colour(self) -> np.ndarray:
         if not hasattr(self, "_lipc"):

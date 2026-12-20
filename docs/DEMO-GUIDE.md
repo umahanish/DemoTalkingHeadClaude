@@ -22,6 +22,8 @@ Do all of this on the computer you will present from.
 - [ ] `voice.m4a` (or .mp3/.wav): a 30–60 second voice-over for the finished video. Record it with Voice
       Recorder (Windows) or Voice Memos (macOS).
 - [ ] `short.m4a`: a **10-second** clip for the live render, so it finishes while students watch.
+- [ ] `script.txt` and `short.txt` (optional): the words of each recording, for exact mouth shapes
+      (add `--script script.txt` or `--script short.txt` to the commands below).
 - [ ] `slide.png`: one slide exported as an image (or a short screen recording), for the overlay.
 
 **Backup videos.** Render these now. If anything fails live, you play them and carry on.
@@ -59,13 +61,13 @@ Watch both videos once from start to end.
 | 0:00 | The Chrome tab with `final.mp4`, with sound. | "This presenter is me. I never recorded this video, only my voice. It was made from one photo." |
 | 1:00 | README: the photo → points → curves → warp → video diagram. | "No GPU, no paid avatar service, no training. It's geometry on one photo, and it runs on this laptop." |
 | 3:00 | `output/live/keypoints.png` | "Step one: a small free model from Google, MediaPipe, finds the eyes, brows, lips and chin. That's the only machine-learning model in the pipeline." |
-| 4:00 | Terminal: run the live render (below). Point at the frames-per-second counter. | "Step two: the loudness of my voice, frame by frame, drives the jaw. Peaks become syllables, and each gets a mouth shape." |
+| 4:00 | Terminal: run the live render (below). Point at the frames-per-second counter. | "Step two: a speech recogniser that runs offline finds each sound in my voice, and every sound gets its own mouth shape: closed for m, round for oo, wide for ee. The loudness decides how far the jaw opens." |
 | 6:00 | Play `output/live/talking_head.mp4`. | "It rendered in about real time on the CPU." |
 | 7:00 | `docs/HOW-IT-WORKS.md`, section 4. | "Every movement is a small, smooth push on the pixels. The jaw drops below the lip line, the eyelids slide down like a curtain, and the head turns a few degrees using a rough depth map. Where the lips part, the inside of the mouth is painted." |
 | 9:00 | Terminal: a preview with other settings (below). Open `output/live/preview.jpg`. | "Everything is a dial: mouth size, nods, smile, which side the presenter glances to. Another seed gives another take." |
 | 10:00 | Claude Code: type the prompt below. | "This repo has a Claude Code skill. I just say what I want and Claude runs the steps, checks the preview and makes the overlay." |
 | 13:00 | Explorer: `.gitignore` and `input/README.md`. | "My photo and voice never go to GitHub. Only animate yourself, or someone who said yes, and say clearly that the video is generated." |
-| 14:00 | README, "Limits". | "It isn't lip-reading accurate, it can't turn to profile, and the teeth are painted. Those limits are the price of running on a laptop with no training." |
+| 14:00 | README, "Limits". | "Without the script the recogniser makes mistakes, it can't turn to profile, and the teeth are drawn, not mine. Those limits are the price of running on a laptop with no training." |
 
 **Live render** (about 15 seconds for 10 seconds of voice):
 
@@ -94,8 +96,9 @@ skill does (`.claude/skills/talking-head/SKILL.md`).
 | Question | Short answer |
 |---|---|
 | Is this a deepfake? | It's an animated photo of a person who agreed to it. No neural network invents the pixels; every pixel comes from the photo, moved by formulas. The same consent rules apply as for any synthetic video. |
-| Where is the AI? | MediaPipe finds the face points. Claude Code wrote this repo with me and runs it through the skill. The animation itself is hand-written math. |
-| Why don't the lips match each word? | The mouth follows loudness and syllable rhythm, not phonemes. It reads as speech but isn't lip-reading accurate. |
+| Where is the AI? | MediaPipe finds the face points and PocketSphinx finds the speech sounds. Claude Code wrote this repo with me and runs it through the skill. The animation itself is hand-written math. |
+| Why don't the lips match each word? | Without a script the recogniser guesses the sounds and gets some wrong. With `--script` it aligns the real words, and the shapes land within a few hundredths of a second. |
+| Whose teeth are those? | Nobody's. The photo has a closed mouth, so the tool draws teeth to fit: separate upper and lower teeth, lit to match the face. |
 | Can the head turn fully? | No, a few degrees only. It bends one 2-D photo with a rough depth map. |
 | Does it need the internet? | Only once, to install the packages and download the 4 MB face model. |
 | How fast is it? | About real time at 512 × 512 on four cores. A larger size costs more: 720 × 720 takes about twice as long. |

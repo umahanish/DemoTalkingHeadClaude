@@ -7,13 +7,15 @@ description: Make a talking-head presenter video from one still photo and a voic
 
 Repo: https://github.com/umahanish/DemoTalkingHeadClaude. Code in `talkinghead/`, how it works in
 `docs/HOW-IT-WORKS.md`. It warps ONE photo with smooth displacement fields (jaw, lips, cheeks, brows,
-eyelids, eyes, small head rotations) driven by the voice's loudness. CPU only.
+eyelids, eyes, small head rotations) driven by the voice: a mouth shape per speech sound (PocketSphinx,
+offline) and the loudness. Teeth are drawn. CPU only.
 
 ## Inputs (ask only for what is missing)
 
 1. **Photo**: front-facing, mouth closed, face at least ~300 px wide. Required.
 2. **Voice**: an audio file (mp3/wav/m4a), or a script to voice with `talkinghead.tts`
-   (offline, the computer's own voices).
+   (offline, the computer's own voices). If the user has the text of the voice-over, save it as
+   `input/script.txt` and add `--script script.txt` for exact per-sound mouth shapes.
 3. **Where it goes**: square video only (default), or overlaid on a background video or image
    (corner, diameter, ring colour).
 4. Optional: glance side (towards the slides), strength of mouth / nods / smile.
@@ -45,7 +47,8 @@ python -m talkinghead.compose --background BG --out final.mp4 --corner br --diam
 - Always make the preview and look at both check images before the full render.
 - If the dots in `keypoints.png` are off, or no face is found, ask for a more front-facing photo.
 - Rendering is roughly real time at 512 px on 4 cores; cost grows with `--size` squared.
-- Feedback → options: "mouth too big" `--jaw 0.8 --lips 0.8`; "more alive" `--nod 1.3 --expressiveness 1.3`;
+- Feedback → options: "lips don't match the words" → add `--script`; "teeth look odd" `--no-teeth`;
+  "mouth too big" `--jaw 0.8 --lips 0.8`; "more alive" `--nod 1.3 --expressiveness 1.3`;
   "too much head movement" `--nod 0.6 --sway 0.5`; "another take" `--seed N`;
   presenter in the right-hand corner of slides → `--glance left`.
 - If anything seems broken, run `python -m talkinghead.selftest` (synthetic face, no photo needed).

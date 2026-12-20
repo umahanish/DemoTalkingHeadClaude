@@ -6,6 +6,7 @@ jaw, the syllables, the nods and the phrase boundaries.
 """
 from __future__ import annotations
 
+import glob
 import os
 import shutil
 import subprocess
@@ -17,8 +18,19 @@ from . import paths
 SAMPLE_RATE = 16000
 
 
+def _winget_ffmpeg() -> str | None:
+    """ffmpeg installed by winget on Windows, even when the PATH hasn't caught up yet."""
+    if os.name != "nt":
+        return None
+    winget = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet")
+    found = [os.path.join(winget, "Links", "ffmpeg.exe")]
+    found += sorted(glob.glob(os.path.join(winget, "Packages", "Gyan.FFmpeg*", "*", "bin", "ffmpeg.exe")),
+                    reverse=True)
+    return next((p for p in found if os.path.isfile(p)), None)
+
+
 def ffmpeg_exe() -> str:
-    exe = shutil.which("ffmpeg")
+    exe = shutil.which("ffmpeg") or _winget_ffmpeg()
     if not exe:
         raise SystemExit(
             "ffmpeg was not found. Install it (Windows: winget install Gyan.FFmpeg, "

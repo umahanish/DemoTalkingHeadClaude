@@ -21,7 +21,7 @@ from concurrent.futures import ProcessPoolExecutor
 import cv2
 import numpy as np
 
-from . import audio, landmarks, motion, paths
+from . import audio, landmarks, motion, paths, visemes
 from .face import Face
 
 _FACE: Face | None = None
@@ -105,6 +105,26 @@ def _progress(k: int, n: int, t0: float) -> None:
               end="", file=sys.stderr, flush=True)
 
 
+def speech_sounds(samples: np.ndarray, a, out_dir: str):
+    """Phonemes for per-sound mouth shapes, or None for the loudness-only mouth."""
+    if a.lipsync == "loudness":
+        return None
+    if not visemes.available():
+        if a.lipsync == "phonemes":
+            raise SystemExit("--lipsync phonemes needs pocketsphinx: pip install pocketsphinx")
+        print("pocketsphinx is not installed, so the mouth follows the loudness only "
+              "(pip install pocketsphinx for a shape per speech sound)", file=sys.stderr)
+        return None
+    script = None
+    if a.script:
+        with open(paths.input_file(a.script, (paths.INPUT,)), encoding="utf-8") as f:
+            script = f.read()
+    phones = visemes.recognise(samples, audio.SAMPLE_RATE, script)
+    with open(os.path.join(out_dir, "phonemes.json"), "w", encoding="utf-8") as f:
+        json.dump([{"phone": p, "start": round(s, 3), "end": round(e, 3)} for p, s, e in phones], f, indent=0)
+    return phones
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--photo", required=True, help="photo in input/: front-facing, mouth closed")
@@ -126,6 +146,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="side the presenter sometimes glances to (towards your slides)")
     ap.add_argument("--no-teeth", action="store_true", help="plain dark mouth opening")
     ap.add_argument("--seed", type=int, default=7, help="another seed gives another take")
+    ap.add_argument("--lipsync", choices=["auto", "phonemes", "loudness"], default="auto",
+                    help="phonemes: a mouth shape per speech sound (needs pocketsphinx); "
+                         "loudness: the older rhythm-only mouth; auto: phonemes when available")
+    ap.add_argument("--script", help="text of the voice-over (a .txt in input/): the words are "
+                                     "aligned to the audio for more exact mouth shapes")
     ap.add_argument("--preview", action="store_true", help="only write preview.jpg (six frames)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     return ap
@@ -140,10 +165,12 @@ def main(argv=None) -> None:
     sx, sy = (float(v) for v in a.shift.split(","))
     face = Face(photo, kp, size=a.size, zoom=a.zoom, shift=(sx, sy))
 
-    env = audio.envelope(audio.decode(audio_path), a.fps)
+    samples = audio.decode(audio_path)
+    env = audio.envelope(samples, a.fps)
+    phones = speech_sounds(samples, a, out_dir)
     style = motion.Style(jaw=a.jaw, lips=a.lips, nod=a.nod, sway=a.sway, smile=a.smile,
                          expressiveness=a.expressiveness, glance=a.glance, seed=a.seed)
-    curves = motion.build(env, a.fps, a.lead, a.tail, style)
+    curves = motion.build(env, a.fps, a.lead, a.tail, style, phones)
     with open(os.path.join(out_dir, "curves.json"), "w", encoding="utf-8") as f:
         json.dump({"fps": a.fps, "lead": a.lead, **{k: np.round(v, 4).tolist() for k, v in curves.items()}}, f)
 

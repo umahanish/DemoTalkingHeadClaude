@@ -9,6 +9,9 @@ jaw      how far the mouth is open                              0 .. ~1.1
 spread   lips pulled wide ("ee") vs. neutral                    -0.3 .. 1
 round    lips rounded and narrowed ("oo")                       0 .. 1
 upper    extra upper-lip lift                                   0 .. 1
+press    lips pressed together (m, b, p)                        0 .. 1
+fv       lower lip tucked under the upper teeth (f, v)          0 .. 1
+tongue   tongue tip up behind the teeth (l, th)                 0 .. 1
 smile    mouth corners up, cheeks up                            0 .. 1
 brow     eyebrows up                                            0 .. 1
 blink    upper eyelids closed                                   0 .. 1
@@ -19,9 +22,10 @@ pitch    head nod, degrees (+ = chin down)                      ~ +-4
 roll     head tilt, degrees                                     ~ +-2
 ======== ====================================================== ==========
 
-The ideas are ordinary speech-animation practice: syllables are peaks of the
-loudness, each syllable gets a mouth shape, a damped spring blends shapes into
-each other (coarticulation), stressed syllables get small nods, phrases are
+The ideas are ordinary speech-animation practice. With phonemes from
+``visemes.py`` every speech sound gets its own mouth shape; without them,
+syllables are peaks of the loudness and each gets a likely mouth shape. A damped
+spring blends shapes into each other (coarticulation), stressed syllables get small nods, phrases are
 separated by pauses, blinks come at random intervals and at phrase ends.
 """
 from __future__ import annotations
@@ -30,7 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-CURVES = ("jaw", "spread", "round", "upper", "smile", "brow", "blink",
+CURVES = ("jaw", "spread", "round", "upper", "press", "fv", "tongue", "smile", "brow", "blink",
           "gaze_x", "gaze_y", "yaw", "pitch", "roll")
 
 # mouth shape: (jaw scale, spread, round, upper-lip lift, probability)
@@ -115,8 +119,8 @@ def phrases(env: np.ndarray, fps: float, quiet: float = 0.06, min_pause: float =
 class _Ctx:
     """What every curve builder needs: frame rate, padded loudness, syllables, phrases."""
 
-    def __init__(self, env: np.ndarray, fps: float, st: Style):
-        self.env, self.fps, self.st = env, fps, st
+    def __init__(self, env: np.ndarray, fps: float, st: Style, track: list[str] | None = None):
+        self.env, self.fps, self.st, self.track = env, fps, st, track
         self.n = len(env)
         self.t = np.arange(self.n) / fps
         self.rng = np.random.default_rng(st.seed)
@@ -127,8 +131,33 @@ class _Ctx:
         self.stressed = [p for p in self.syl if env[p] > 0.6 and env[p] > 1.2 * local[p]]
 
 
+def _mouth_from_phonemes(c: _Ctx) -> dict[str, np.ndarray]:
+    """One mouth shape per speech sound, blended by springs, opened more when louder."""
+    from .visemes import SHAPES
+
+    env = np.clip(c.env, 0, 1.2)
+    t = np.array([SHAPES[s] for s in c.track], dtype=float)          # n x 7
+    jaw_t, spread_t, round_t, upper_t, press_t, fv_t, tongue_t = t.T
+    # a sound the recogniser missed while the voice is loud: open by loudness
+    missed = (np.array(c.track) == "rest") & (env > 0.15)
+    jaw_t = np.where(missed, 0.7 * env, jaw_t)
+    jaw_t = np.where(jaw_t > 0, jaw_t * (0.55 + 0.6 * env), jaw_t)   # louder opens wider
+    jaw = np.clip(spring(jaw_t, c.fps, 30, 0.8), 0, 1.25) * c.st.jaw
+    return {
+        "jaw": jaw,
+        "spread": spring(spread_t, c.fps, 22, 0.9) * c.st.lips,
+        "round": np.clip(spring(round_t, c.fps, 22, 0.9), 0, 1) * c.st.lips,
+        "upper": np.clip(spring(upper_t, c.fps, 22, 0.9), 0, 1),
+        "press": np.clip(spring(press_t, c.fps, 40, 0.8), 0, 1),
+        "fv": np.clip(spring(fv_t, c.fps, 30, 0.85), 0, 1),
+        "tongue": np.clip(spring(tongue_t, c.fps, 30, 0.85), 0, 1),
+    }
+
+
 def _mouth(c: _Ctx) -> dict[str, np.ndarray]:
     """Mouth shape per syllable, held until the midpoint to the next one."""
+    if c.track is not None:
+        return _mouth_from_phonemes(c)
     n, env, rng = c.n, c.env, c.rng
     names = list(MOUTH_SHAPES)
     probs = np.array([MOUTH_SHAPES[k][4] for k in names])
@@ -152,6 +181,7 @@ def _mouth(c: _Ctx) -> dict[str, np.ndarray]:
         "spread": spring(spread_t * speaking, c.fps, 20, 0.9) * c.st.lips,
         "round": np.clip(spring(round_t * speaking, c.fps, 20, 0.9), 0, 1) * c.st.lips,
         "upper": np.clip(spring(upper_t * speaking * jaw, c.fps, 20, 0.9), 0, 1),
+        "press": np.zeros(n), "fv": np.zeros(n), "tongue": np.zeros(n),
     }
 
 
@@ -246,11 +276,21 @@ def _turns(c: _Ctx) -> tuple[np.ndarray, np.ndarray]:
 
 
 def build(env_voice: np.ndarray, fps: float, lead: float = 0.5, tail: float = 0.7,
-          style: Style | None = None) -> dict[str, np.ndarray]:
-    """All curves for a video of ``lead + voice + tail`` seconds."""
+          style: Style | None = None,
+          phones: list[tuple[str, float, float]] | None = None) -> dict[str, np.ndarray]:
+    """All curves for a video of ``lead + voice + tail`` seconds.
+
+    ``phones`` (from ``visemes.recognise``) gives every speech sound its own mouth
+    shape; without it the mouth follows the loudness and the syllable rhythm.
+    """
     st = style or Style()
     n_lead, n_tail = int(round(lead * fps)), int(round(tail * fps))
-    c = _Ctx(np.concatenate([np.zeros(n_lead), env_voice, np.zeros(n_tail)]), fps, st)
+    env = np.concatenate([np.zeros(n_lead), env_voice, np.zeros(n_tail)])
+    track = None
+    if phones is not None:
+        from .visemes import shape_track
+        track = shape_track(phones, len(env), fps, lead)
+    c = _Ctx(env, fps, st, track)
     curves = _mouth(c)
     curves["smile"] = _smile(c, curves["jaw"])
     curves["brow"] = _brows(c)

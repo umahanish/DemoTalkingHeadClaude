@@ -4,9 +4,18 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
 if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-    Write-Host "ffmpeg is missing. Install it with:  winget install Gyan.FFmpeg"
-    Write-Host "then close this window, open a new PowerShell and run this script again."
-    exit 1
+    # winget installs ffmpeg under %LOCALAPPDATA%\Microsoft\WinGet, and the PATH can lag behind
+    $wg = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet"
+    $exe = Get-ChildItem -Path (Join-Path $wg "Links\ffmpeg.exe"), (Join-Path $wg "Packages\Gyan.FFmpeg*\*\bin\ffmpeg.exe") `
+        -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($exe) {
+        $env:Path = "$($exe.DirectoryName);$env:Path"   # this window only; the tool finds it by itself
+        Write-Host "found ffmpeg: $($exe.FullName)"
+    } else {
+        Write-Host "ffmpeg is missing. Install it with:  winget install Gyan.FFmpeg"
+        Write-Host "then close this window, open a new PowerShell and run this script again."
+        exit 1
+    }
 }
 
 # Prefer Python 3.12 or 3.11 through the py launcher (MediaPipe has wheels for them)
