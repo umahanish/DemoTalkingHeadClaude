@@ -1,0 +1,14 @@
+# your photos, voices and results stay on your computer
+input/*
+!input/README.md
+output/
+work/
+
+# downloaded model and local environment
+models/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
